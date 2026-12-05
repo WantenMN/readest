@@ -94,6 +94,19 @@ jobs:
         if: matrix.config.release == 'android'
         run: sdkmanager "ndk;28.2.13676358"
 
+      # The pinned fork of `turso` contains snapshot test paths that exceed the
+      # legacy 260-char Windows MAX_PATH limit; cargo's git checkout fails with
+      # "path too long" without this. libgit2/git honor core.longpaths once the
+      # OS-level long path support is enabled.
+      - name: enable Windows long paths
+        if: matrix.config.release == 'windows'
+        shell: pwsh
+        run: |
+          New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
+            -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force | Out-Null
+          git config --system core.longpaths true
+          git config --global core.longpaths true
+
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
@@ -200,6 +213,9 @@ jobs:
         timeout-minutes: 45
         env:
           NODE_OPTIONS: '--max-old-space-size=8192'
+          # Fetch git deps with the git CLI, which respects core.longpaths
+          # (set above) for the turso checkout's >260-char snapshot paths.
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
         run: |
           set -euo pipefail
           cd apps/readest-app
