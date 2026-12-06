@@ -3,14 +3,14 @@
 import '@/utils/polyfill';
 import i18n from '@/i18n/i18n';
 import dynamic from 'next/dynamic';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { IconContext } from 'react-icons';
 import { AuthProvider } from '@/context/AuthContext';
 import { AppShellVisibleContext } from '@/context/AppShellContext';
 import { useEnv } from '@/context/EnvContext';
 import WindowResizeHandles from '@/components/WindowResizeHandles';
 import WindowOutline from '@/components/WindowOutline';
-import { CSPostHogProvider, initPostHog } from '@/context/PHContext';
+import { CSPostHogProvider } from '@/context/PHContext';
 import { SyncProvider } from '@/context/SyncContext';
 import { initSystemThemeListener, loadDataTheme } from '@/store/themeStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -25,16 +25,8 @@ import { useEinkMode } from '@/hooks/useEinkMode';
 import { getLocale, getOSPlatform } from '@/utils/misc';
 import { getDirFromLanguage } from '@/utils/rtl';
 import { getAndroidPatchedViewportContent } from '@/utils/viewport';
-import {
-  getTelemetryDecision,
-  optInTelemetry,
-  optOutTelemetry,
-  reconcileTelemetryConsent,
-  rollIntoTelemetryPromptBucket,
-  setTelemetryDecision,
-} from '@/utils/telemetry';
+import { optOutTelemetry } from '@/utils/telemetry';
 import { getLibraryViewSettings } from '@/helpers/settings';
-import { SETTINGS_FILENAME } from '@/services/constants';
 import type { AppService } from '@/types/system';
 import type { SystemSettings } from '@/types/settings';
 import { DropdownProvider } from '@/context/DropdownContext';
@@ -44,7 +36,6 @@ import AppLockScreen from '@/components/AppLockScreen';
 import CarMediaLibraryBridge from '@/components/CarMediaLibraryBridge';
 import AppLockDialog from '@/components/settings/AppLockDialog';
 import PassphrasePrompt from '@/components/PassphrasePrompt';
-import TelemetryConsentDialog from '@/components/TelemetryConsentDialog';
 import { upgradeToKeychainIfAvailable } from '@/libs/crypto/passphrase';
 import { cryptoSession } from '@/libs/crypto/session';
 import { useAppLockStore } from '@/store/appLockStore';
@@ -55,69 +46,25 @@ const OPDSBackgroundRefresh = dynamic(() => import('@/components/OPDSBackgroundR
   ssr: false,
 });
 
-// One-time, on first launch after this feature ships, decide how to handle
-// PostHog telemetry for the current install:
-//   - Existing user (settings file already on disk): preserve their current
-//     `telemetryEnabled` setting and persist a matching decision so we don't
-//     reconsider on every boot.
-//   - New user: silently opt 90% out and skip the prompt; show the consent
-//     dialog to the remaining 10%. Until the dialog is resolved their state
-//     is `pending` (opt-out at the PostHog layer).
-// If a decision has already been recorded, this is a no-op.
-const finalizeTelemetryDecision = ({
-  appService,
-  settings,
-  isNewUser,
-  onShowPrompt,
-}: {
-  appService: AppService;
-  settings: SystemSettings;
-  isNewUser: boolean;
-  onShowPrompt: () => void;
-}) => {
-  const existing = getTelemetryDecision();
-  if (existing === 'pending') {
-    onShowPrompt();
-    return;
-  }
-  if (existing !== null) {
-    // The decision is recorded. PostHog's consent can still drift from the
-    // settings file (a command-palette toggle, another window, or an edited
-    // settings file), so line the two up on every boot (issue #6422).
-    const telemetryEnabled = reconcileTelemetryConsent(settings.telemetryEnabled);
-    if (settings.telemetryEnabled !== telemetryEnabled) {
-      // A recorded opt-out wins over a stale `true` in the file. Save it so
-      // the settings switch shows telemetry as off.
-      settings.telemetryEnabled = telemetryEnabled;
-      void appService.saveSettings(settings);
-    }
-    return;
-  }
-
-  if (!isNewUser) {
-    // Existing user: keep their saved preference and record the decision so
-    // we stop checking.
-    if (settings.telemetryEnabled) {
-      optInTelemetry();
-    } else {
-      optOutTelemetry();
-    }
-    return;
-  }
-
-  // Brand-new user. Default to opt-out for privacy; ask only the prompt
-  // bucket so the rest get a friction-free first launch.
-  if (rollIntoTelemetryPromptBucket()) {
-    setTelemetryDecision('pending');
-    onShowPrompt();
-  } else {
-    optOutTelemetry();
-    // Persist the off-by-default to the settings file directly. The settings
-    // store isn't seeded yet at this point in boot, so saveSysSettings would
-    // write a malformed partial object — write through appService instead.
+// Fork: normalize privacy/update defaults for every install, including a
+// profile carried over from an older build.
+//  - Telemetry is force-disabled: a stored consent decision may say `opt-in`
+//    and the settings file may say `true`; ignore both and persist `false`.
+//    PostHog itself is never initialized (see PHContext).
+//  - Automatic update checks are force-disabled. A manual check from About
+//    (`checkForAppUpdates(_, false, ...)`) still works.
+const applyForkDefaults = (appService: AppService, settings: SystemSettings) => {
+  optOutTelemetry();
+  let changed = false;
+  if (settings.telemetryEnabled) {
     settings.telemetryEnabled = false;
-    void appService.saveSettings(settings);
+    changed = true;
   }
+  if (settings.autoCheckUpdates) {
+    settings.autoCheckUpdates = false;
+    changed = true;
+  }
+  if (changed) void appService.saveSettings(settings);
 };
 
 const Providers = ({ children }: { children: React.ReactNode }) => {
@@ -131,7 +78,6 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
     initialize: initializeAppLock,
   } = useAppLockStore();
   const iconSize = useDefaultIconSize();
-  const [showTelemetryConsent, setShowTelemetryConsent] = useState(false);
   useSafeAreaInsets(); // Initialize safe area insets
   useSettingsSync(); // Adopt global settings broadcast by other windows (#4580)
   useSystemSelectionMenu(); // Let iOS copy selected app text (#8045)
@@ -177,18 +123,9 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
           );
         })
         .catch(() => {});
-      const hadSettingsFilePromise = appService.exists(SETTINGS_FILENAME, 'Settings');
-      appService.loadSettings().then(async (settings) => {
+      appService.loadSettings().then((settings) => {
         const globalViewSettings = settings.globalViewSettings;
-        const hadSettingsFile = await hadSettingsFilePromise.catch(() => false);
-        finalizeTelemetryDecision({
-          appService,
-          settings,
-          isNewUser: !hadSettingsFile,
-          onShowPrompt: () => setShowTelemetryConsent(true),
-        });
-        // Consent is final now, so PostHog may start.
-        initPostHog();
+        applyForkDefaults(appService, settings);
         applyUILanguage(globalViewSettings.uiLanguage);
         // Seed the customTextureStore with the disk-loaded textures (preserving
         // their saved ids) so the boot-time applyBackgroundTexture below can
@@ -294,10 +231,6 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
                   </AppShellVisibleContext.Provider>
                 </div>
                 <AppLockDialog />
-                <TelemetryConsentDialog
-                  open={showTelemetryConsent}
-                  onClose={() => setShowTelemetryConsent(false)}
-                />
                 {showAppLockScreen && <AppLockScreen />}
                 <WindowOutline />
                 {!appService.hasKeyboard && <OnScreenKeyboard />}
