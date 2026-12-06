@@ -131,6 +131,15 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
     setIsDropdownOpen?.(false);
   };
 
+  // Signed-out entry point: the profile page above requires an account, so open
+  // the same controls in Settings → Integrations → Cloud Sync instead.
+  const handleCloudSyncSettings = () => {
+    const { setActiveSettingsItemId, setSettingsDialogOpen } = useSettingsStore.getState();
+    setActiveSettingsItemId('settings.integrations.cloudSync');
+    setSettingsDialogOpen(true);
+    setIsDropdownOpen?.(false);
+  };
+
   const onLogout = () => {
     setIsDropdownOpen?.(false);
     void handleLogout();
@@ -364,7 +373,28 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
           </ul>
         </MenuItem>
       ) : (
-        <MenuItem label={_('Sign In')} Icon={PiUserCircle} onClick={handleUserLogin}></MenuItem>
+        <>
+          <MenuItem label={_('Sign In')} Icon={PiUserCircle} onClick={handleUserLogin}></MenuItem>
+          <MenuItem
+            label={syncStatus.label}
+            Icon={syncStatus.needsSignIn || syncStatus.failed ? MdSyncProblem : MdSync}
+            labelClass='ps-2 pe-1 mx-0!'
+            iconClassName={syncStatus.syncing ? 'animate-reverse-spin' : ''}
+            onClick={handleSyncLibrary}
+            description={
+              fileBackendCount === 0
+                ? undefined
+                : syncStatus.providers.length > 1
+                  ? _('Library sync via {{count}} providers', {
+                      count: syncStatus.providers.length,
+                    })
+                  : _('Library sync via {{provider}}', {
+                      provider: firstProviderName,
+                    })
+            }
+          />
+          <MenuItem label={_('Sync Settings')} onClick={handleCloudSyncSettings} />
+        </>
       )}
 
       <MenuItem
