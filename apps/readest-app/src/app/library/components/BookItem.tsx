@@ -11,13 +11,10 @@ import {
 
 import { Book } from '@/types/book';
 import { useEnv } from '@/context/EnvContext';
-import { useAuth } from '@/context/AuthContext';
-import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
-import { navigateToLogin } from '@/utils/nav';
 import { isReadestCloudStorageActive } from '@/services/sync/cloudSyncProvider';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
 import { isBookOrbitSyncedBook } from '@/services/bookorbit/librarySync';
@@ -72,8 +69,6 @@ const BookItem: React.FC<BookItemProps> = ({
   pageCount,
 }) => {
   const _ = useTranslation();
-  const router = useRouter();
-  const { user } = useAuth();
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
   const showSpine = skeuomorphicCovers ?? settings.librarySkeuomorphicCovers;
@@ -139,10 +134,6 @@ const BookItem: React.FC<BookItemProps> = ({
     // Neither comes from Readest Cloud, which takes an account.
     if (isBookOrbitSyncedBook(book) || isShelfEntryHash(book.hash)) {
       handleBookDownload(book, { queued: false });
-      return;
-    }
-    if (!user) {
-      navigateToLogin(router);
       return;
     }
     if (!book.uploadedAt) {
