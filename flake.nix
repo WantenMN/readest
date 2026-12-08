@@ -69,6 +69,7 @@
             rust-analyzer-nightly
             pkg-config
             xdg-utils
+            desktop-file-utils
             patchelf
             wrapGAppsHook4
             playwright-driver.browsers
