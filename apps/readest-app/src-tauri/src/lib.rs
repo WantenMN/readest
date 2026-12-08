@@ -876,7 +876,9 @@ pub fn run() {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
-                let _ = app.deep_link().register_all();
+                if std::env::var_os("READEST_SKIP_DEEP_LINK_REGISTRATION").is_none() {
+                    let _ = app.deep_link().register_all();
+                }
             }
 
             #[cfg(desktop)]
