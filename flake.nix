@@ -72,6 +72,7 @@
             pkg-config
             cmake
             xdg-utils
+            desktop-file-utils
             patchelf
             wrapGAppsHook4
             playwright-driver.browsers
